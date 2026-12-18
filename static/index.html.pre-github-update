@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>SMSGate Contact & Inbox</title>
+  <style>
+    :root{font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#17202a;background:#f4f6f8}
+    *{box-sizing:border-box}body{margin:0}.shell{max-width:1180px;margin:32px auto;padding:0 20px}
+    header{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap;margin-bottom:24px}
+    h1{font-size:29px;margin:0 0 5px}h2{font-size:18px;margin:0 0 16px}.muted{color:#65717d;font-size:13px}
+    .grid{display:grid;grid-template-columns:1fr 1.4fr;gap:18px}.card{background:#fff;border:1px solid #e0e5e9;border-radius:14px;padding:20px;box-shadow:0 2px 8px #15202b08;margin-bottom:18px}
+    label{display:block;font-weight:600;font-size:13px;margin:12px 0 5px}input,textarea,select{width:100%;padding:11px 12px;border:1px solid #cbd3da;border-radius:8px;font:inherit;background:#fff}textarea{resize:vertical}
+    button{border:0;border-radius:8px;padding:10px 14px;background:#18212b;color:white;font-weight:650;cursor:pointer}button.secondary{background:#edf1f4;color:#24313d}button.danger{background:#a52e35}button:disabled{opacity:.5;cursor:not-allowed}
+    .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.notice{border-radius:8px;padding:10px 12px;background:#f1f5f8;font-size:13px;margin-top:12px}.notice.error{background:#fff0ef;color:#8d2020}.notice.ok{background:#eaf8ee;color:#185a31}
+    .status{display:flex;gap:8px;align-items:center}.dot{width:9px;height:9px;border-radius:50%;background:#8c969f;display:inline-block}.dot.ok{background:#21884b}.dot.bad{background:#c23d3d}
+    .tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:10px;border-bottom:1px solid #edf0f2;vertical-align:top}th{color:#52606d;font-weight:650;white-space:nowrap}td{overflow-wrap:anywhere}.tag{display:inline-block;padding:3px 8px;border-radius:99px;background:#edf1f4;font-size:11px}
+    .consent{display:flex;gap:9px;align-items:flex-start;font-size:12px;color:#485461;margin-top:12px}.consent input{width:auto;margin:3px 0 0}.wide{grid-column:1/-1}.message{white-space:pre-wrap;max-width:560px}.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.toolbar .muted{margin-right:auto}
+    @media(max-width:850px){.grid{grid-template-columns:1fr}.wide{grid-column:auto}.shell{margin:18px auto;padding:0 12px}.card{padding:16px}}
+  </style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div><h1>SMSGate Dashboard</h1><div class="muted">Consent-based contacts · carrier lookup · single-recipient SMS · inbox</div></div>
+    <div class="toolbar"><span class="status"><span id="gatewayDot" class="dot"></span><span id="gatewayStatus" class="muted">Checking SMSGate…</span></span><button id="testGateway" class="secondary">Test SMSGate</button></div>
+  </header>
+  <div class="grid">
+    <section class="card">
+      <h2>Add a contact</h2>
+      <form id="contactForm">
+        <label for="contactName">Contact name</label><input id="contactName" required maxlength="100" placeholder="e.g. Rahul">
+        <label for="contactPhone">Indian mobile number</label><input id="contactPhone" required inputmode="tel" placeholder="9876543210 or +919876543210">
+        <label for="consentSource">Consent record / source (optional)</label><input id="consentSource" maxlength="200" placeholder="e.g. Opted in on website, 10 Dec 2026">
+        <label class="consent"><input id="consentCheck" type="checkbox" required><span>I have the recipient's permission to store this number, check its carrier, and send them ordinary SMS messages.</span></label>
+        <div class="actions"><button type="submit">Save contact</button></div>
+      </form>
+      <div id="contactNotice"></div>
+    </section>
+    <section class="card">
+      <h2>Send an SMS</h2>
+      <form id="sendForm">
+        <label for="sendContact">Recipient (consented contact only)</label><select id="sendContact" required><option value="">Add a contact first</option></select>
+        <label for="smsText">Message</label><textarea id="smsText" rows="5" maxlength="1600" required placeholder="Type an ordinary SMS…"></textarea>
+        <label class="consent"><input id="sendCheck" type="checkbox" required><span>I confirm this is a normal message, the recipient has consented, and I want to send it now.</span></label>
+        <div class="actions"><button type="submit">Send SMS</button></div>
+      </form>
+      <div id="sendNotice"></div>
+      <p class="muted">The message is queued by SMSGate first. Final sent/delivered status depends on the Android device, SIM, network and carrier.</p>
+    </section>
+    <section class="card wide">
+      <div class="toolbar"><h2 style="margin:0 auto 0 0">Contact directory</h2><button id="refreshContacts" class="secondary">Refresh</button></div>
+      <div class="tablewrap"><table><thead><tr><th>Name</th><th>Phone</th><th>Carrier</th><th>Consent</th><th>Actions</th></tr></thead><tbody id="contactsBody"><tr><td colspan="5">Loading…</td></tr></tbody></table></div>
+      <div id="lookupNotice"></div>
+    </section>
+    <section class="card wide">
+      <h2>Operator assignment</h2>
+      <p class="muted">Create and track administrative assignments for consented contacts. This records carrier/team routing only; it does not contact telecom operators or retrieve anyone's network location.</p>
+      <form id="assignmentForm" class="grid" style="grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">
+        <div><label for="assignmentContact">Consented contact</label><select id="assignmentContact" required><option value="">Choose contact</option></select></div>
+        <div><label for="assignmentOperator">Operator / carrier</label><select id="assignmentOperator" required><option value="">Choose operator</option></select></div>
+        <div><label for="assignmentTo">Assigned to (team/person)</label><input id="assignmentTo" maxlength="100" placeholder="e.g. Operations team"></div>
+        <div><label for="assignmentRef">Case reference</label><input id="assignmentRef" maxlength="100" placeholder="Internal reference"></div>
+        <div style="grid-column:1/-1"><label for="assignmentNotes">Notes</label><textarea id="assignmentNotes" rows="2" maxlength="1000" placeholder="Administrative notes only"></textarea></div>
+        <div class="actions" style="grid-column:1/-1"><button type="submit">Create assignment</button></div>
+      </form>
+      <div id="assignmentNotice"></div>
+      <div class="tablewrap" style="margin-top:14px"><table><thead><tr><th>Created</th><th>Contact</th><th>Operator</th><th>Assigned to</th><th>Reference</th><th>Status</th><th>Update</th></tr></thead><tbody id="assignmentsBody"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>
+    </section>
+    <section class="card wide">
+      <div class="toolbar"><h2 style="margin:0 auto 0 0">Messages</h2><button id="refreshMessages" class="secondary">Refresh messages</button><button id="refreshInbox" class="secondary">Ask phone to refresh inbox</button></div>
+      <div class="muted" style="margin:8px 0 12px">Incoming SMS and delivery reports arrive through signed SMSGate webhooks.</div>
+      <div class="tablewrap"><table><thead><tr><th>Time</th><th>Direction</th><th>Phone</th><th>Message</th><th>Status</th></tr></thead><tbody id="messagesBody"><tr><td colspan="5">Loading…</td></tr></tbody></table></div>
+      <div id="messagesNotice"></div>
+    </section>
+    <section class="card wide">
+      <h2>Webhook setup</h2>
+      <p class="muted">Requires a public HTTPS URL and the signing key from SMSGate app → Settings → Webhooks. This registers inbound SMS and delivery-status events.</p>
+      <button id="setupWebhooks">Register / verify SMSGate webhooks</button>
+      <div id="webhookNotice"></div>
+    </section>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+function notice(id, message, kind='') { $(id).innerHTML = message ? `<div class="notice ${kind}">${escapeHtml(message)}</div>` : ''; }
+function escapeHtml(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function api(path, options={}) {
+  const response = await fetch(path, {credentials:'same-origin', headers:{'Content-Type':'application/json', ...(options.headers||{})}, ...options});
+  const text = await response.text(); let body; try { body = text ? JSON.parse(text) : {}; } catch { body = {detail:text}; }
+  if (!response.ok) throw new Error(body.detail || `HTTP ${response.status}`);
+  return body;
+}
+async function loadConfig() {
+  try { const c = await api('/api/config'); $('gatewayStatus').textContent = c.gateway_configured ? 'SMSGate credentials configured' : 'SMSGate credentials missing'; $('gatewayDot').className = 'dot ' + (c.gateway_configured ? 'ok' : 'bad'); }
+  catch(e) { $('gatewayStatus').textContent = e.message; $('gatewayDot').className = 'dot bad'; }
+}
+let contactsCache = [];
+async function loadContacts() {
+  const rows = await api('/api/contacts'); contactsCache = rows;
+  $('contactsBody').innerHTML = rows.length ? rows.map(c => `<tr><td>${escapeHtml(c.name)}</td><td>${escapeHtml(c.phone)}</td><td>${escapeHtml(c.operator || 'Not checked')}</td><td>${c.consent ? '<span class="tag">Active</span>' : '<span class="tag">Revoked</span>'}</td><td>${c.consent ? `<button class="secondary" data-lookup="${c.id}">Check carrier</button> <button class="danger" data-revoke="${c.id}">Revoke consent</button>` : `<button class="secondary" data-renew="${c.id}">Record renewed consent</button>`}</td></tr>`).join('') : '<tr><td colspan="5">No contacts yet.</td></tr>';
+  const eligible = rows.filter(c=>c.consent);
+  const options = '<option value="">Choose contact</option>' + eligible.map(c=>`<option value="${c.id}">${escapeHtml(c.name)} — ${escapeHtml(c.phone)}</option>`).join('');
+  $('sendContact').innerHTML = options.replace('Choose contact','Choose a recipient');
+  $('assignmentContact').innerHTML = options;
+}
+async function loadMessages() {
+  const rows = await api('/api/messages');
+  $('messagesBody').innerHTML = rows.length ? rows.map(m => `<tr><td>${escapeHtml(new Date(m.occurred_at).toLocaleString())}</td><td><span class="tag">${escapeHtml(m.direction)}</span></td><td>${escapeHtml(m.phone)}</td><td class="message">${escapeHtml(m.message)}</td><td>${escapeHtml(m.state)}</td></tr>`).join('') : '<tr><td colspan="5">No messages received or sent yet.</td></tr>';
+}
+async function loadOperators() {
+  const rows = await api('/api/operators');
+  $('assignmentOperator').innerHTML = '<option value="">Choose operator</option>' + rows.map(o=>`<option value="${escapeHtml(o.carrier)}">${escapeHtml(o.carrier)}</option>`).join('');
+}
+async function loadAssignments() {
+  const rows = await api('/api/operator-assignments');
+  $('assignmentsBody').innerHTML = rows.length ? rows.map(a => `<tr>
+    <td>${escapeHtml(new Date(a.created_at).toLocaleString())}</td>
+    <td>${escapeHtml(a.contact_name)}<br><span class="muted">${escapeHtml(a.contact_phone)}</span></td>
+    <td>${escapeHtml(a.operator)}</td><td>${escapeHtml(a.assigned_to || '—')}</td>
+    <td>${escapeHtml(a.case_reference || '—')}</td>
+    <td><select data-assignment-status="${a.id}">${['Pending','Assigned','In Progress','Completed','Rejected'].map(s=>`<option ${a.status===s?'selected':''}>${s}</option>`).join('')}</select></td>
+    <td><button class="secondary" data-save-assignment="${a.id}">Save status</button> <button class="secondary" data-audit-assignment="${a.id}">Audit</button></td>
+  </tr>`).join('') : '<tr><td colspan="7">No assignments yet.</td></tr>';
+}
+$('assignmentForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    const r = await api('/api/operator-assignments',{method:'POST',body:JSON.stringify({
+      contact_id:Number($('assignmentContact').value), operator:$('assignmentOperator').value,
+      assigned_to:$('assignmentTo').value, case_reference:$('assignmentRef').value, notes:$('assignmentNotes').value
+    })});
+    notice('assignmentNotice',`Assignment #${r.id} created for ${r.operator}.`,'ok');
+    e.target.reset(); await loadAssignments();
+  } catch(err) { notice('assignmentNotice',err.message,'error'); }
+});
+$('assignmentsBody').addEventListener('click', async e => {
+  const save = e.target.dataset.saveAssignment, audit = e.target.dataset.auditAssignment;
+  try {
+    if (save) {
+      const status = document.querySelector(`[data-assignment-status="${save}"]`).value;
+      await api(`/api/operator-assignments/${save}`,{method:'PATCH',body:JSON.stringify({status})});
+      notice('assignmentNotice',`Assignment #${save} updated.`,'ok'); await loadAssignments();
+    }
+    if (audit) {
+      const rows = await api(`/api/operator-assignments/${audit}/audit`);
+      const summary = rows.map(x=>`${x.occurred_at} — ${x.actor}: ${x.action} (${x.details})`).join('\\n') || 'No audit entries.';
+      alert(summary);
+    }
+  } catch(err) { notice('assignmentNotice',err.message,'error'); }
+});
+async function refreshAll() { try { await Promise.all([loadConfig(),loadContacts(),loadMessages(),loadOperators(),loadAssignments()]); } catch(e) { notice('messagesNotice',e.message,'error'); } }
+$('contactForm').addEventListener('submit', async e => { e.preventDefault(); try { await api('/api/contacts',{method:'POST',body:JSON.stringify({name:$('contactName').value,phone:$('contactPhone').value,consent:$('consentCheck').checked,consent_source:$('consentSource').value})}); e.target.reset(); notice('contactNotice','Contact saved.','ok'); await loadContacts(); } catch(err) { notice('contactNotice',err.message,'error'); } });
+$('contactsBody').addEventListener('click', async e => {
+  const lookup = e.target.dataset.lookup, revoke = e.target.dataset.revoke, renew = e.target.dataset.renew;
+  try {
+    if (renew) { const source=prompt('Where/when was consent renewed?'); if (source === null) return; await api(`/api/contacts/${renew}/consent`,{method:'POST',body:JSON.stringify({consent:true,consent_source:source})}); notice('lookupNotice','Consent renewed and recorded.','ok'); await loadContacts(); }
+    if (lookup) { const r=await api(`/api/contacts/${lookup}/lookup`,{method:'POST',body:'{}'}); notice('lookupNotice',`Carrier: ${r.operator}. ${r.note}`,'ok'); await loadContacts(); }
+    if (revoke) { if (!confirm('Revoke this contact’s consent? Sending will be blocked.')) return; await api(`/api/contacts/${revoke}/revoke`,{method:'POST',body:'{}'}); notice('lookupNotice','Consent revoked. Sending is now blocked.','ok'); await loadContacts(); }
+  } catch(err) { notice('lookupNotice',err.message,'error'); }
+});
+$('sendForm').addEventListener('submit', async e => { e.preventDefault(); try { const r=await api('/api/send',{method:'POST',body:JSON.stringify({contact_id:Number($('sendContact').value),message:$('smsText').value,confirm:$('sendCheck').checked})}); notice('sendNotice',`Queued by SMSGate. Provider message ID: ${r.provider_message_id || 'not returned'}. ${r.note}`,'ok'); $('smsText').value=''; $('sendCheck').checked=false; await loadMessages(); } catch(err) { notice('sendNotice',err.message,'error'); } });
+$('testGateway').onclick = async () => { try { const r=await api('/api/smsgate/test',{method:'POST',body:'{}'}); notice('sendNotice',`SMSGate API connected. Devices found: ${r.device_count ?? 'unknown'}.`,'ok'); } catch(e) { notice('sendNotice',e.message,'error'); } };
+$('setupWebhooks').onclick = async () => { if (!confirm('Register SMSGate webhook events for this dashboard?')) return; try { const r=await api('/api/webhooks/setup',{method:'POST',body:JSON.stringify({confirm:true})}); notice('webhookNotice',`Webhook endpoint configured: ${r.endpoint}. `+r.webhooks.map(x=>`${x.event}: ${x.status}`).join(' · '),'ok'); } catch(e) { notice('webhookNotice',e.message,'error'); } };
+$('refreshContacts').onclick = () => loadContacts().catch(e=>notice('contactNotice',e.message,'error'));
+$('refreshMessages').onclick = () => loadMessages().catch(e=>notice('messagesNotice',e.message,'error'));
+$('refreshInbox').onclick = async () => { try { const r=await api('/api/inbox/refresh',{method:'POST',body:'{}'}); notice('messagesNotice',r.note,'ok'); } catch(e) { notice('messagesNotice',e.message,'error'); } };
+refreshAll(); setInterval(()=>loadMessages().catch(()=>{}),15000);
+</script>
+</body></html>

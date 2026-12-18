@@ -1,0 +1,14 @@
+{
+  "name": "smsgate-whatsapp-sidecar",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WhatsApp Web bridge: shows a QR, forwards inbound messages to the Python backend, and sends replies.",
+  "main": "index.js",
+  "scripts": { "start": "node index.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "express": "^4.19.2",
+    "qrcode": "^1.5.3",
+    "whatsapp-web.js": "^1.23.0"
+  }
+}
