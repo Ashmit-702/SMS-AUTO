@@ -1,0 +1,21 @@
+[Unit]
+Description=SMSGate WhatsApp Sidecar
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=smsgateapp
+Group=smsgateapp
+WorkingDirectory=/opt/smsgate-consent-dashboard/whatsapp
+EnvironmentFile=/etc/smsgate-whatsapp.env
+Environment=NODE_PATH=/var/lib/smsgate-whatsapp/runtime/node_modules
+ExecStart=/usr/bin/node /opt/smsgate-consent-dashboard/whatsapp/index.js
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

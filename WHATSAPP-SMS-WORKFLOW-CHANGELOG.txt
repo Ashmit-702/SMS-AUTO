@@ -1,0 +1,63 @@
+SMSGate: WhatsApp in the shared SMS intake workflow
+
+Patch basis
+-----------
+This patch was built and tested against the user's supplied SMS-AUTO-main.zip
+(the app.py and dashboard files from that project). It is a source update only;
+it has NOT been installed on the VPS by this package-generation step.
+
+Files to deploy
+---------------
+app.py
+static/index.html
+static/sms-workflow.html
+
+The tests/ files are for local validation and are not required on the VPS.
+No .env, database, WhatsApp session, systemd unit, Node package, or credentials
+are included in this patch.
+
+Behaviour added
+---------------
+1. Valid WhatsApp number messages appear in the same incoming-candidate list as SMS.
+2. Processing a WhatsApp candidate creates a WA-prefixed intake row in the same queue.
+3. Carrier lookup, review, audit, and case-draft flow are shared with SMS.
+4. Running the existing simulation for a WhatsApp intake generates the same clearly
+   labelled fictional response and sends it back to the original WhatsApp sender via
+   the existing WhatsApp sidecar /send endpoint.
+5. WhatsApp replies do NOT go to the target phone number in the message and do NOT use
+   the SMS gateway. SMS intake reply behaviour remains unchanged.
+6. The mock content explicitly says SIMULATION ONLY / NOT AN OPERATOR RESPONSE and
+   uses the fixed 0,0 test coordinate. No real location is requested or obtained.
+
+Operational flow
+-----------------
+Open /sms-workflow. A WhatsApp message containing a validated mobile number appears
+under Incoming message candidates. Click Process, then use Detect operator if the
+lookup is inconclusive. After carrier detection, click Run simulation + mock WhatsApp
+reply. The mock reply is sent only when that explicit button is pressed; it is not
+sent automatically merely because a WhatsApp number arrived.
+
+Local validation
+----------------
+The updated code passed:
+- python -m py_compile app.py tests/test_whatsapp_sms_workflow.py
+- node --check on the SMS workflow page's JavaScript
+- pytest -q (13 passed)
+
+Deploy safely
+-------------
+1. Transfer this ZIP to the VPS.
+2. Back up the current app.py, static/index.html, static/sms-workflow.html and data/
+   directory before copying files.
+3. Stop smsgate-consent-dashboard.service.
+4. Copy only app.py, static/index.html and static/sms-workflow.html into
+   /opt/smsgate-consent-dashboard, preserving ownership/read permissions for
+   smsgateapp.
+5. Run: python3 -m py_compile /opt/smsgate-consent-dashboard/app.py
+6. Start/restart smsgate-consent-dashboard.service and verify /health.
+7. Open /sms-workflow while authenticated. The workflow endpoints run additive
+   SQLite column/index migrations automatically. Existing tables and records are
+   retained.
+
+Do not deploy SMS-AUTO-main.zip wholesale. Do not replace .env or delete the
+WhatsApp session directory. The WhatsApp sidecar does not need to be re-linked.

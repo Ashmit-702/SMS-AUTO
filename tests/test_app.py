@@ -111,7 +111,7 @@ def test_operator_aliases():
 def test_dashboard_page_served(client):
     response = client.get("/")
     assert response.status_code == 200
-    assert "SMSGate Dashboard" in response.text
+    assert "SMSGate Operations Dashboard" in response.text
 
 
 def test_renew_consent_reactivates_contact(client):

@@ -131,3 +131,23 @@ Official docs used for endpoint and payload formats:
 - Public Cloud: https://docs.sms-gate.app/getting-started/public-cloud-server/
 - Webhooks: https://docs.sms-gate.app/features/webhooks/
 - OpenAPI: https://api.sms-gate.app/docs/index.html
+
+
+## WhatsApp messages in the shared SMS workflow
+
+WhatsApp inbound messages are now included in the same intake/review workflow as SMS.
+Valid mobile-number messages appear in the incoming-candidate list; processing, carrier
+lookup, review, audit, and case-draft operations use the shared workflow. For WhatsApp
+intakes, the explicit **Run simulation + mock WhatsApp reply** action sends a clearly
+labelled fictional response back to the original WhatsApp sender through the sidecar.
+It does not send to the number contained in the message, use the SMS gateway, contact a
+telecom operator, or retrieve a real location. The mock response is explicitly marked
+`SIMULATION ONLY / NOT AN OPERATOR RESPONSE` and uses the fixed test coordinate `0,0`.
+
+The WhatsApp sidecar listens on `127.0.0.1:8791` in the production deployment. Ensure
+the dashboard's configured sidecar URL points to `http://127.0.0.1:8791` and that the
+shared webhook token matches the sidecar environment. Do not commit `.env`, live tokens,
+WhatsApp session data, database files, or runtime `node_modules`.
+
+See `whatsapp/UPSTREAM-COMPATIBILITY.md` for the pinned upstream compatibility fix
+required by the current WhatsApp Web page.

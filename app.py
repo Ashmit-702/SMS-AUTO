@@ -887,6 +887,10 @@ def ensure_sms_intake_operator_simulation_schema() -> None:
             ("mock_reply_sms_state", "TEXT"),
             ("mock_reply_sms_sent_at", "TEXT"),
             ("mock_reply_sms_error", "TEXT"),
+            ("mock_reply_whatsapp_to_masked", "TEXT"),
+            ("mock_reply_whatsapp_state", "TEXT"),
+            ("mock_reply_whatsapp_sent_at", "TEXT"),
+            ("mock_reply_whatsapp_error", "TEXT"),
         ):
             if name not in columns:
                 con.execute(f"ALTER TABLE sms_intake_operator_simulations ADD COLUMN {name} {declaration}")
@@ -900,10 +904,11 @@ def _simulation_mask_phone(value: str) -> str:
 @app.post("/api/sms-intake/{intake_id}/simulate-exchange")
 def simulate_sms_intake_operator_exchange(intake_id: int, request: Request,
                                           actor: str = Depends(require_dashboard_auth)):
-    """Run a local operator simulation and text its fictional reply to the gateway handset.
+    """Run a local operator simulation and reply to the original intake channel.
 
-    This does not send the operator command. The only outbound SMS is a separately
-    labelled mock reply addressed to the phone that received the source inbound SMS.
+    This never sends the operator command. SMS intakes receive a labelled mock SMS
+    at the connected gateway handset; WhatsApp intakes receive the same mock reply
+    in the original WhatsApp chat. Neither reply contains real location data.
     """
     import json
     import os
@@ -915,7 +920,13 @@ def simulate_sms_intake_operator_exchange(intake_id: int, request: Request,
     with db() as con:
         intake = con.execute("SELECT * FROM sms_intake WHERE id=?", (intake_id,)).fetchone()
         source_message = None
-        if intake and intake["source_message_id"]:
+        source_whatsapp = None
+        if intake and (intake["source_channel"] or "sms") == "whatsapp":
+            source_whatsapp = con.execute(
+                "SELECT from_wa FROM whatsapp_inbound WHERE id=?",
+                (intake["whatsapp_inbound_id"],),
+            ).fetchone()
+        elif intake and intake["source_message_id"]:
             source_message = con.execute(
                 "SELECT raw_json FROM messages WHERE id=? AND direction='incoming'",
                 (intake["source_message_id"],),
@@ -1010,104 +1021,153 @@ def simulate_sms_intake_operator_exchange(intake_id: int, request: Request,
         )
         simulation_id = cur.lastrowid
 
-    # Obtain the SIMGate handset number from the source webhook's recipient field.
-    # SMSGate documents this as the phone number on the device that received the SMS.
-    envelope = {}
-    try:
-        if source_message and source_message["raw_json"]:
-            envelope = json.loads(source_message["raw_json"])
-    except (TypeError, ValueError):
+    source_channel = (intake["source_channel"] or "sms").lower()
+    if source_channel == "whatsapp":
+        # WhatsApp intake replies go back to the WhatsApp sender JID, never to
+        # the target mobile number contained in that person's message.
+        destination_raw = str(source_whatsapp["from_wa"] if source_whatsapp else "").strip()
+        delivery = {
+            "channel": "whatsapp", "status": "skipped", "to_masked": _simulation_mask_phone(destination_raw),
+            "state": "Not sent", "error": None,
+            "note": "Original WhatsApp sender was unavailable; no reply was sent.",
+        }
+        try:
+            if not destination_raw:
+                raise ValueError("Original WhatsApp sender is missing; mock reply was not sent.")
+            base = wa_sidecar()
+            token = get_setting("whatsapp_webhook_token", "") or ""
+            if not base or not token:
+                raise ValueError("WhatsApp sidecar URL or webhook token is not configured.")
+            response = requests.post(
+                f"{base}/send", json={"to": destination_raw, "text": simulated_reply},
+                timeout=20, headers={"X-Token": token},
+            )
+            if response.status_code not in (200, 201, 202):
+                raise RuntimeError(f"WhatsApp sidecar rejected the mock reply (HTTP {response.status_code}).")
+            wa_result = response_json(response)
+            sent_at = utc_now()
+            wa_state = str(wa_result.get("status") or "sent")
+            delivery = {
+                "channel": "whatsapp", "status": "accepted",
+                "to_masked": _simulation_mask_phone(destination_raw),
+                "state": wa_state, "error": None,
+                "note": "The clearly labelled fictional mock reply was accepted by the WhatsApp sidecar for the original WhatsApp sender.",
+            }
+            with db() as con:
+                con.execute(
+                    """UPDATE sms_intake_operator_simulations
+                       SET mock_reply_whatsapp_to_masked=?,mock_reply_whatsapp_state=?,
+                           mock_reply_whatsapp_sent_at=?,mock_reply_whatsapp_error=NULL WHERE id=?""",
+                    (delivery["to_masked"], wa_state, sent_at, simulation_id),
+                )
+        except Exception as exc:
+            error_text = str(getattr(exc, "detail", None) or exc)[:700]
+            delivery = {
+                "channel": "whatsapp", "status": "failed" if destination_raw else "skipped",
+                "to_masked": _simulation_mask_phone(destination_raw),
+                "state": "Not sent", "error": error_text, "note": error_text,
+            }
+            with db() as con:
+                con.execute(
+                    """UPDATE sms_intake_operator_simulations
+                       SET mock_reply_whatsapp_to_masked=?,mock_reply_whatsapp_state='Not sent',
+                           mock_reply_whatsapp_error=? WHERE id=?""",
+                    (delivery["to_masked"], error_text, simulation_id),
+                )
+    else:
+        # Obtain the SMSGate handset number from the source SMS webhook's
+        # recipient field. Existing SMS behaviour is intentionally unchanged.
         envelope = {}
-    inbound_payload = envelope.get("payload") if isinstance(envelope.get("payload"), dict) else {}
-    configured_reply_to = os.getenv("SMSGATE_SIMULATION_REPLY_TO", "").strip()
-    destination_raw = str(inbound_payload.get("recipient") or configured_reply_to or "").strip()
-    destination_source = "webhook recipient" if inbound_payload.get("recipient") else (
-        "SMSGATE_SIMULATION_REPLY_TO" if configured_reply_to else "unavailable"
-    )
-    device_id = str(envelope.get("deviceId") or "").strip()
-    sim_number = inbound_payload.get("simNumber")
-    try:
-        sim_number = int(sim_number) if sim_number is not None else None
-        if sim_number is not None and sim_number < 1:
+        try:
+            if source_message and source_message["raw_json"]:
+                envelope = json.loads(source_message["raw_json"])
+        except (TypeError, ValueError):
+            envelope = {}
+        inbound_payload = envelope.get("payload") if isinstance(envelope.get("payload"), dict) else {}
+        configured_reply_to = os.getenv("SMSGATE_SIMULATION_REPLY_TO", "").strip()
+        destination_raw = str(inbound_payload.get("recipient") or configured_reply_to or "").strip()
+        device_id = str(envelope.get("deviceId") or "").strip()
+        sim_number = inbound_payload.get("simNumber")
+        try:
+            sim_number = int(sim_number) if sim_number is not None else None
+            if sim_number is not None and sim_number < 1:
+                sim_number = None
+        except (TypeError, ValueError):
             sim_number = None
-    except (TypeError, ValueError):
-        sim_number = None
 
-    delivery = {
-        "status": "skipped", "to_masked": "unavailable", "provider_message_id": None,
-        "state": "Not sent", "error": None,
-        "note": "No full connected-handset number was available in the SMS webhook recipient field.",
-    }
-    provider_id = None
-    gateway_phone = None
-    try:
-        if not destination_raw:
-            raise ValueError("No connected-handset recipient was present in the source webhook. Set SMSGATE_SIMULATION_REPLY_TO in .env only if needed.")
-        gateway_phone = normalize_indian_mobile(destination_raw)
-        target_phone = normalize_indian_mobile(str(intake["target_mobile"]))
-        if gateway_phone == target_phone:
-            raise ValueError("Safety check blocked delivery: gateway handset number matches the target number.")
-
-        # Send the complete structured fictional response to the gateway handset.
-        # This is an SMS to the configured demo handset, never to the target number.
-        mock_sms_text = simulated_reply
-        body = {
-            "textMessage": {"text": mock_sms_text},
-            "phoneNumbers": [gateway_phone],
-            "withDeliveryReport": True,
-        }
-        if device_id:
-            body["deviceId"] = device_id
-        if sim_number is not None:
-            body["simNumber"] = sim_number
-
-        response = gateway_request("POST", "messages", json=body)
-        if response.status_code not in (200, 201, 202):
-            raise response_error(response, "simulation mock-reply SMS")
-        gateway_result = response_json(response)
-        provider_id = str(gateway_result.get("id") or gateway_result.get("messageId") or "") or None
-        gateway_state = str(gateway_result.get("state") or "Pending")
-        sent_at = utc_now()
         delivery = {
-            "status": "accepted", "to_masked": _simulation_mask_phone(gateway_phone),
-            "provider_message_id": provider_id, "state": gateway_state, "error": None,
-            "note": "One clearly labelled mock-reply SMS was accepted by SMSGate for the handset that received the source SMS.",
+            "channel": "sms", "status": "skipped", "to_masked": "unavailable", "provider_message_id": None,
+            "state": "Not sent", "error": None,
+            "note": "No full connected-handset number was available in the SMS webhook recipient field.",
         }
-        with db() as con:
-            con.execute(
-                """UPDATE sms_intake_operator_simulations
-                   SET mock_reply_sms_to_masked=?,mock_reply_sms_provider_id=?,mock_reply_sms_state=?,
-                       mock_reply_sms_sent_at=?,mock_reply_sms_error=NULL WHERE id=?""",
-                (delivery["to_masked"], provider_id, gateway_state, sent_at, simulation_id),
-            )
-            con.execute(
-                """INSERT INTO messages
-                   (provider_message_id,direction,contact_id,phone,message,state,occurred_at,raw_json)
-                   VALUES(?, 'outgoing', NULL, ?, ?, ?, ?, ?)""",
-                (provider_id, gateway_phone, mock_sms_text, gateway_state, sent_at, json.dumps(gateway_result)),
-            )
-    except Exception as exc:
-        error_text = str(getattr(exc, "detail", None) or exc)[:700]
-        delivery = {
-            "status": "failed" if destination_raw else "skipped",
-            "to_masked": _simulation_mask_phone(destination_raw),
-            "provider_message_id": None, "state": "Not sent", "error": error_text,
-            "note": error_text,
-        }
-        with db() as con:
-            con.execute(
-                """UPDATE sms_intake_operator_simulations
-                   SET mock_reply_sms_to_masked=?,mock_reply_sms_state='Not sent',mock_reply_sms_error=?
-                   WHERE id=?""",
-                (delivery["to_masked"], error_text, simulation_id),
-            )
+        provider_id = None
+        gateway_phone = None
+        try:
+            if not destination_raw:
+                raise ValueError("No connected-handset recipient was present in the source webhook. Set SMSGATE_SIMULATION_REPLY_TO in .env only if needed.")
+            gateway_phone = normalize_indian_mobile(destination_raw)
+            target_phone = normalize_indian_mobile(str(intake["target_mobile"]))
+            if gateway_phone == target_phone:
+                raise ValueError("Safety check blocked delivery: gateway handset number matches the target number.")
+
+            body = {
+                "textMessage": {"text": simulated_reply},
+                "phoneNumbers": [gateway_phone],
+                "withDeliveryReport": True,
+            }
+            if device_id:
+                body["deviceId"] = device_id
+            if sim_number is not None:
+                body["simNumber"] = sim_number
+
+            response = gateway_request("POST", "messages", json=body)
+            if response.status_code not in (200, 201, 202):
+                raise response_error(response, "simulation mock-reply SMS")
+            gateway_result = response_json(response)
+            provider_id = str(gateway_result.get("id") or gateway_result.get("messageId") or "") or None
+            gateway_state = str(gateway_result.get("state") or "Pending")
+            sent_at = utc_now()
+            delivery = {
+                "channel": "sms", "status": "accepted", "to_masked": _simulation_mask_phone(gateway_phone),
+                "provider_message_id": provider_id, "state": gateway_state, "error": None,
+                "note": "One clearly labelled mock-reply SMS was accepted by SMSGate for the handset that received the source SMS.",
+            }
+            with db() as con:
+                con.execute(
+                    """UPDATE sms_intake_operator_simulations
+                       SET mock_reply_sms_to_masked=?,mock_reply_sms_provider_id=?,mock_reply_sms_state=?,
+                           mock_reply_sms_sent_at=?,mock_reply_sms_error=NULL WHERE id=?""",
+                    (delivery["to_masked"], provider_id, gateway_state, sent_at, simulation_id),
+                )
+                con.execute(
+                    """INSERT INTO messages
+                       (provider_message_id,direction,contact_id,phone,message,state,occurred_at,raw_json)
+                       VALUES(?, 'outgoing', NULL, ?, ?, ?, ?, ?)""",
+                    (provider_id, gateway_phone, simulated_reply, gateway_state, sent_at, json.dumps(gateway_result)),
+                )
+        except Exception as exc:
+            error_text = str(getattr(exc, "detail", None) or exc)[:700]
+            delivery = {
+                "channel": "sms", "status": "failed" if destination_raw else "skipped",
+                "to_masked": _simulation_mask_phone(destination_raw),
+                "provider_message_id": None, "state": "Not sent", "error": error_text,
+                "note": error_text,
+            }
+            with db() as con:
+                con.execute(
+                    """UPDATE sms_intake_operator_simulations
+                       SET mock_reply_sms_to_masked=?,mock_reply_sms_state='Not sent',mock_reply_sms_error=?
+                       WHERE id=?""",
+                    (delivery["to_masked"], error_text, simulation_id),
+                )
 
     with db() as con:
+        delivery_channel = "WhatsApp" if source_channel == "whatsapp" else "SMS"
         detail = (
             f"Simulation #{simulation_id}; synthetic {operator} reply generated. "
-            + (f"Mock SMS accepted by SMSGate to connected handset {delivery['to_masked']}. "
+            + (f"Mock {delivery_channel} reply accepted for original sender {delivery['to_masked']}. "
                if delivery["status"] == "accepted" else
-               f"Mock SMS not delivered ({delivery['status']}): {delivery['note']} ")
+               f"Mock {delivery_channel} reply not delivered ({delivery['status']}): {delivery['note']} ")
             + "No operator was contacted; mock area and cell ID are fictional."
         )
         sms_intake_audit(con, intake_id, "SIMULATION: operator exchange completed", detail, actor)
@@ -1116,13 +1176,13 @@ def simulate_sms_intake_operator_exchange(intake_id: int, request: Request,
         ).fetchone())
 
     warning = (
-        "SIMULATION ONLY — the incoming SMS and carrier lookup are real inputs; the operator request, "
+        f"SIMULATION ONLY — the incoming {source_channel.upper()} message and carrier lookup are real inputs; the operator request, "
         "reply, area and cell ID are fictional. No telecom operator was contacted and no real location was obtained. "
     )
     if delivery["status"] == "accepted":
-        warning += "A separate mock-reply SMS was accepted by SMSGate for delivery to the connected handset."
+        warning += f"A separate mock-reply {delivery_channel} was accepted for delivery to the original sender."
     else:
-        warning += "The mock reply was not texted to the handset: " + str(delivery["note"])
+        warning += f"The mock reply was not delivered through {delivery_channel}: " + str(delivery["note"])
 
     return {
         "status": "simulation_complete", "simulation": True, "warning": warning,
@@ -1130,7 +1190,10 @@ def simulate_sms_intake_operator_exchange(intake_id: int, request: Request,
         "request_text": simulated_request, "reply_text": simulated_reply,
         "mock_cell_id": parsed["CELL_ID"], "mock_area_label": parsed["AREA"],
         "geographic_coordinates": None, "external_contacted": False,
-        "mock_reply_sms_delivery": delivery, "record": saved,
+        "mock_reply_delivery": delivery,
+        "mock_reply_sms_delivery": delivery if source_channel == "sms" else None,
+        "mock_reply_whatsapp_delivery": delivery if source_channel == "whatsapp" else None,
+        "record": saved,
     }
 @app.get("/api/sms-intake-operator-simulations")
 def list_sms_intake_operator_simulations(_: str = Depends(require_dashboard_auth)):
@@ -1138,7 +1201,7 @@ def list_sms_intake_operator_simulations(_: str = Depends(require_dashboard_auth
     ensure_sms_intake_operator_simulation_schema()
     with db() as con:
         rows = con.execute("""
-            SELECT s.*, i.intake_code, i.target_mobile,
+            SELECT s.*, i.intake_code, i.target_mobile, i.source_channel,
                    (SELECT m.state FROM messages m
                     WHERE m.provider_message_id=s.mock_reply_sms_provider_id
                       AND m.direction='outgoing'
@@ -2358,11 +2421,12 @@ def list_whatsapp_inbound(_: str = Depends(require_dashboard_auth)):
 
 
 
-# ================= SMS-only intake workflow (WhatsApp-independent) =================
-SMS_WORKFLOW_PATCH_VERSION = "1.0.0"
+# ================= unified SMS + WhatsApp message intake workflow =================
+SMS_WORKFLOW_PATCH_VERSION = "1.1.0"
 
 class SmsIntakeCreate(BaseModel):
-    message_id: int
+    message_id: int | None = None
+    whatsapp_inbound_id: int | None = None
     target_mobile: str = Field(min_length=3, max_length=30)
 
 class SmsIntakeReview(BaseModel):
@@ -2385,6 +2449,8 @@ def ensure_sms_workflow_schema() -> None:
             CREATE TABLE IF NOT EXISTS sms_intake (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 source_message_id INTEGER UNIQUE,
+                whatsapp_inbound_id INTEGER,
+                source_channel TEXT NOT NULL DEFAULT 'sms',
                 sender TEXT NOT NULL,
                 body TEXT NOT NULL,
                 target_mobile TEXT NOT NULL,
@@ -2420,12 +2486,15 @@ def ensure_sms_workflow_schema() -> None:
             ("operator_source_brand", "TEXT"),
             ("operator_lookup_at", "TEXT"),
             ("operator_lookup_error", "TEXT"),
+            ("whatsapp_inbound_id", "INTEGER"),
+            ("source_channel", "TEXT NOT NULL DEFAULT 'sms'"),
         ):
             if column not in sms_intake_columns:
                 con.execute(f"ALTER TABLE sms_intake ADD COLUMN {column} {declaration}")
 
         con.execute("CREATE INDEX IF NOT EXISTS idx_sms_intake_status ON sms_intake(status, created_at DESC)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_sms_intake_mobile ON sms_intake(target_mobile, created_at DESC)")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sms_intake_whatsapp_source ON sms_intake(whatsapp_inbound_id) WHERE whatsapp_inbound_id IS NOT NULL")
         con.execute("CREATE INDEX IF NOT EXISTS idx_telecom_requests_sms_intake ON telecom_requests(sms_intake_id)")
 
 
@@ -2463,22 +2532,45 @@ def sms_workflow_page(_: str = Depends(require_dashboard_auth)):
 def list_sms_intake_candidates(_: str = Depends(require_dashboard_auth)):
     ensure_sms_workflow_schema()
     with db() as con:
-        rows = con.execute("""
+        sms_rows = con.execute("""
             SELECT m.id, m.phone, m.message, m.occurred_at
             FROM messages m
             LEFT JOIN sms_intake si ON si.source_message_id=m.id
             WHERE m.direction='incoming' AND si.id IS NULL
             ORDER BY m.id DESC LIMIT 200
         """).fetchall()
+        whatsapp_rows = con.execute("""
+            SELECT w.id, w.from_wa, w.raw_text, w.parsed_phone, w.received_at
+            FROM whatsapp_inbound w
+            LEFT JOIN sms_intake si ON si.whatsapp_inbound_id=w.id
+            WHERE w.valid=1 AND w.parsed_phone IS NOT NULL AND si.id IS NULL
+            ORDER BY w.id DESC LIMIT 200
+        """).fetchall()
     result = []
-    for row in rows:
+    for row in sms_rows:
         numbers = sms_mobile_candidates(row["message"] or "")
         if numbers:
             result.append({
+                "source_channel": "sms",
                 "message_id": row["id"], "sender": row["phone"],
                 "message": row["message"], "occurred_at": row["occurred_at"],
                 "candidate_numbers": numbers,
             })
+    for row in whatsapp_rows:
+        try:
+            target = normalize_indian_mobile(row["parsed_phone"] or row["raw_text"])
+        except HTTPException:
+            continue
+        result.append({
+            "source_channel": "whatsapp",
+            "whatsapp_inbound_id": row["id"],
+            "message_id": None,
+            "sender": row["from_wa"],
+            "message": row["raw_text"],
+            "occurred_at": row["received_at"],
+            "candidate_numbers": [target],
+        })
+    result.sort(key=lambda item: str(item.get("occurred_at") or ""), reverse=True)
     return result[:100]
 
 
@@ -2505,34 +2597,62 @@ def create_sms_intake(payload: SmsIntakeCreate, request: Request,
     check_same_origin(request)
     ensure_sms_workflow_schema()
     target = normalize_indian_mobile(payload.target_mobile)
+    if (payload.message_id is None) == (payload.whatsapp_inbound_id is None):
+        raise HTTPException(400, "Provide exactly one source: message_id or whatsapp_inbound_id.")
     with db() as con:
-        message = con.execute(
-            "SELECT id,phone,message,occurred_at FROM messages WHERE id=? AND direction='incoming'",
-            (payload.message_id,),
-        ).fetchone()
-        if not message:
-            raise HTTPException(404, "Incoming SMS message not found.")
-        candidates = sms_mobile_candidates(message["message"] or "")
-        if target not in candidates:
-            raise HTTPException(400, "Selected number was not found in the incoming SMS body.")
-        prior = con.execute("SELECT id FROM sms_intake WHERE source_message_id=?", (payload.message_id,)).fetchone()
-        if prior:
-            raise HTTPException(409, "This SMS is already in the intake queue.")
+        if payload.message_id is not None:
+            message = con.execute(
+                "SELECT id,phone,message,occurred_at FROM messages WHERE id=? AND direction='incoming'",
+                (payload.message_id,),
+            ).fetchone()
+            if not message:
+                raise HTTPException(404, "Incoming SMS message not found.")
+            candidates = sms_mobile_candidates(message["message"] or "")
+            if target not in candidates:
+                raise HTTPException(400, "Selected number was not found in the incoming SMS body.")
+            prior = con.execute("SELECT id FROM sms_intake WHERE source_message_id=?", (payload.message_id,)).fetchone()
+            if prior:
+                raise HTTPException(409, "This SMS is already in the intake queue.")
+            source_channel = "sms"
+            source_message_id = message["id"]
+            whatsapp_inbound_id = None
+            sender = message["phone"]
+            body = message["message"]
+        else:
+            wa = con.execute(
+                "SELECT id,from_wa,raw_text,parsed_phone,valid FROM whatsapp_inbound WHERE id=?",
+                (payload.whatsapp_inbound_id,),
+            ).fetchone()
+            if not wa:
+                raise HTTPException(404, "Incoming WhatsApp message not found.")
+            if not wa["valid"] or not wa["parsed_phone"]:
+                raise HTTPException(400, "This WhatsApp message does not contain a validated mobile number.")
+            if normalize_indian_mobile(wa["parsed_phone"]) != target:
+                raise HTTPException(400, "Selected number does not match the validated WhatsApp number.")
+            prior = con.execute("SELECT id FROM sms_intake WHERE whatsapp_inbound_id=?", (payload.whatsapp_inbound_id,)).fetchone()
+            if prior:
+                raise HTTPException(409, "This WhatsApp message is already in the intake queue.")
+            source_channel = "whatsapp"
+            source_message_id = None
+            whatsapp_inbound_id = wa["id"]
+            sender = wa["from_wa"]
+            body = wa["raw_text"]
         import secrets
         now = utc_now()
-        intake_code = "SMS-" + secrets.token_hex(4).upper()
+        intake_code = ("WA-" if source_channel == "whatsapp" else "SMS-") + secrets.token_hex(4).upper()
         cur = con.execute(
-            "INSERT INTO sms_intake(source_message_id,sender,body,target_mobile,intake_code,status,created_by,created_at,is_simulation) "
-            "VALUES(?,?,?,?,?,'Pending review',?,?,0)",
-            (message["id"], message["phone"], message["message"], target, intake_code, actor, now),
+            "INSERT INTO sms_intake(source_message_id,whatsapp_inbound_id,source_channel,sender,body,target_mobile,intake_code,status,created_by,created_at,is_simulation) "
+            "VALUES(?,?,?,?,?,?,?,'Pending review',?,?,0)",
+            (source_message_id, whatsapp_inbound_id, source_channel, sender, body, target, intake_code, actor, now),
         )
         intake_id = cur.lastrowid
-        sms_intake_audit(con, intake_id, "Intake created", "Selected from an incoming SMS; not a telecom request.", actor)
+        sms_intake_audit(con, intake_id, "Intake created", f"Selected from an incoming {source_channel.upper()} message; not a telecom request.", actor)
         row = dict(con.execute("SELECT * FROM sms_intake WHERE id=?", (intake_id,)).fetchone())
     supabase_insert("sms_intake", {
-        "sqlite_id": row["id"], "source_message_sqlite_id": payload.message_id,
-        "sender": row["sender"], "body": row["body"], "target_mobile": target,
-        "intake_code": intake_code, "status": row["status"],
+        "sqlite_id": row["id"], "source_message_sqlite_id": source_message_id,
+        "whatsapp_inbound_sqlite_id": whatsapp_inbound_id,
+        "source_channel": source_channel, "sender": row["sender"], "body": row["body"],
+        "target_mobile": target, "intake_code": intake_code, "status": row["status"],
         "created_by": actor, "created_at": now, "is_simulation": False,
     })
     return row
@@ -2661,15 +2781,15 @@ def create_case_from_sms_intake(intake_id: int, payload: SmsCaseCreate, request:
             protocol_note = "No verified operator protocol; manual review placeholder used."
         cur = con.execute(
             "INSERT INTO telecom_requests(mobile,operator,case_reference,authorization_reference,requester_name,purpose,request_text,status,created_by,created_at,updated_at,whatsapp_inbound_id,is_simulation,sms_intake_id) "
-            "VALUES(?,?,?,?,?,?,?,'Draft',?,?,?,NULL,0,?)",
+            "VALUES(?,?,?,?,?,?,?,'Draft',?,?,?,?,0,?)",
             (intake["target_mobile"], operator, payload.case_reference.strip(),
              payload.authorization_reference.strip(), payload.requester_name.strip(),
-             payload.purpose.strip(), preview, actor, now, now, intake_id),
+             payload.purpose.strip(), preview, actor, now, now, intake["whatsapp_inbound_id"], intake_id),
         )
         request_id = cur.lastrowid
         con.execute(
             "INSERT INTO telecom_request_audit(request_id,action,details,actor,occurred_at) VALUES(?,?,?,?,?)",
-            (request_id, "Draft created from SMS intake", f"SMS intake #{intake_id}; internal code {intake['intake_code']}. {protocol_note} No request transmitted.", actor, now),
+            (request_id, "Draft created from message intake", f"{(intake['source_channel'] or 'sms').upper()} intake #{intake_id}; internal code {intake['intake_code']}. {protocol_note} No request transmitted.", actor, now),
         )
         con.execute("UPDATE sms_intake SET status='Case created' WHERE id=?", (intake_id,))
         sms_intake_audit(con, intake_id, "Case draft created", f"Linked telecom request #{request_id}; no operator contacted.", actor)
@@ -2680,7 +2800,7 @@ def create_case_from_sms_intake(intake_id: int, payload: SmsCaseCreate, request:
         "authorization_reference": result["authorization_reference"], "requester_name": result["requester_name"],
         "purpose": result["purpose"], "request_text": result["request_text"], "status": "Draft",
         "created_by": actor, "created_at": now, "updated_at": now, "sms_intake_id": intake_id,
-        "whatsapp_inbound_id": None, "is_simulation": False,
+        "whatsapp_inbound_id": intake["whatsapp_inbound_id"], "is_simulation": False,
     })
     return result
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>SMSGate · SMS Intake Workflow</title>
+<title>SMSGate · Message Intake Workflow</title>
 <style>
 :root{color-scheme:light;--ink:#18212b;--muted:#64748b;--line:#dbe2ea;--panel:#fff;--bg:#f4f7fa;--blue:#155eef;--amber:#8a4b08;--red:#b42318;--green:#067647}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -14,17 +14,17 @@ button,a.btn{border:1px solid #cbd5e1;border-radius:8px;padding:8px 11px;backgro
 </head>
 <body>
 <main>
-  <div class="top"><div><h1>SMS Intake Workflow</h1><div class="muted">Incoming SMS → carrier detection → synthetic operator exchange. WhatsApp routes are not used here.</div></div><div class="actions"><a class="btn" href="/">Back to main dashboard</a><button id="refresh" class="primary">Refresh</button></div></div>
-  <div class="notice warn"><strong>Scope:</strong> A real incoming SMS can supply the number. Carrier detection is best-effort through the existing Recharge.com lookup (the target number is sent to that lookup). The exact master-code format is previewed locally only. The destination is a simulation placeholder; no outbound SMS, telecom operator or location service is contacted, and no real subscriber location is obtained.</div>
-  <section class="card"><div class="row"><div><h2>Incoming SMS candidates</h2><div class="muted small">Only incoming messages containing a recognisable Indian mobile number are shown. Select a number to create an intake and detect its carrier. Then choose Run simulation + send mock SMS from the intake row.</div></div><span id="candidateCount" class="tag">0 candidates</span></div><div id="candidateNotice"></div><div class="tablewrap"><table><thead><tr><th>Time</th><th>Sender</th><th>SMS body</th><th>Target number</th><th>Action</th></tr></thead><tbody id="candidatesBody"><tr><td colspan="5">Loading…</td></tr></tbody></table></div></section>
-  <section class="card"><div class="row"><div><h2>SMS intake queue</h2><div class="muted small">Every entry is independently linked to its source SMS. Review is a human action.</div></div><span id="intakeCount" class="tag">0 rows</span></div><div id="intakeNotice"></div><div class="tablewrap"><table><thead><tr><th>Received</th><th>Internal code</th><th>Sender / target</th><th>Original SMS</th><th>Status</th><th>Action</th></tr></thead><tbody id="intakeBody"><tr><td colspan="6">Loading…</td></tr></tbody></table></div></section>
+    <div class="top"><div><h1>Message Intake Workflow</h1><div class="muted">Incoming SMS or WhatsApp → shared carrier detection → synthetic operator exchange and channel-matched mock reply.</div></div><div class="actions"><a class="btn" href="/">Back to main dashboard</a><button id="refresh" class="primary">Refresh</button></div></div>
+    <div class="notice warn"><strong>Scope:</strong> SMS and WhatsApp messages containing a validated Indian mobile number enter the same review queue. Carrier detection is best-effort through the existing lookup. The operator request is never transmitted. Running the simulation sends a clearly labelled fictional reply back to the original sender on the same channel (SMS to the SMSGate handset for SMS intake; WhatsApp to the WhatsApp sender for WhatsApp intake). No real subscriber location is obtained.</div>
+  <section class="card"><div class="row"><div><h2>Incoming message candidates</h2><div class="muted small">Incoming SMS and WhatsApp messages with a recognisable Indian mobile number appear here. Process a number to create an intake and detect its carrier. Then run the simulation from the intake row to send a mock reply back on the same channel.</div></div><span id="candidateCount" class="tag">0 candidates</span></div><div id="candidateNotice"></div><div class="tablewrap"><table><thead><tr><th>Time</th><th>Channel</th><th>Sender</th><th>Message</th><th>Target number</th><th>Action</th></tr></thead><tbody id="candidatesBody"><tr><td colspan="6">Loading…</td></tr></tbody></table></div></section>
+  <section class="card"><div class="row"><div><h2>Unified intake queue</h2><div class="muted small">Every entry is linked to its original SMS or WhatsApp message. Review is a human action.</div></div><span id="intakeCount" class="tag">0 rows</span></div><div id="intakeNotice"></div><div class="tablewrap"><table><thead><tr><th>Received</th><th>Internal code</th><th>Channel</th><th>Sender / target</th><th>Original message</th><th>Status</th><th>Action</th></tr></thead><tbody id="intakeBody"><tr><td colspan="7">Loading…</td></tr></tbody></table></div></section>
   
   
     <section class="card">
-    <div class="row"><div><h2>Operator exchange simulation + handset reply</h2><div class="muted small">Each run uses a real inbound SMS intake and best-effort carrier result. It previews the exact master-code format for that carrier; the request, reply, area and cell ID remain synthetic.</div></div><span class="tag sim">SIMULATION ONLY</span></div>
-    <div class="notice warn"><strong>Closed simulation:</strong> The operator request is never sent. Clicking Run simulation + send mock SMS sends one clearly labelled fictional reply to the connected SMSGate handset that received the source SMS. No telecom operator is contacted; the structured reply uses synthetic CGI/VLR/IMEI/IMSI values and the fixed 0,0 test coordinate; it is not subscriber location.</div>
+    <div class="row"><div><h2>Operator exchange simulation + sender reply</h2><div class="muted small">Each run uses a real inbound message and best-effort carrier result. The request, reply, area and cell ID remain synthetic.</div></div><span class="tag sim">SIMULATION ONLY</span></div>
+    <div class="notice warn"><strong>Closed simulation:</strong> The operator request is never sent. Clicking Run simulation sends one clearly labelled fictional reply to the original sender on the same channel. WhatsApp intake replies go to the WhatsApp sender; SMS intake replies go to the SMSGate handset that received the source SMS. No telecom operator is contacted. The fixed 0,0 test coordinate is fictional and is not subscriber location.</div>
     <div id="simulationNotice"></div>
-    <div class="tablewrap"><table><thead><tr><th>Time</th><th>SMS intake</th><th>Operator</th><th>Master-code format preview (not sent)</th><th>Structured mock operator reply (fictional; not live location)</th><th>SMS to connected handset</th></tr></thead><tbody id="simulationBody"><tr><td colspan="6">No simulations run yet.</td></tr></tbody></table></div>
+    <div class="tablewrap"><table><thead><tr><th>Time</th><th>Intake</th><th>Source channel</th><th>Operator</th><th>Master-code format preview (not sent)</th><th>Structured mock operator reply (fictional; not live location)</th><th>Mock reply delivery</th></tr></thead><tbody id="simulationBody"><tr><td colspan="7">No simulations run yet.</td></tr></tbody></table></div>
   </section>
 
   <footer class="muted small">All real case entries require human review and documented authority. Test records are explicitly marked SIMULATION.</footer>
@@ -35,7 +35,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 async function api(path,opts={}){const r=await fetch(path,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});let b={};try{b=await r.json()}catch{}if(!r.ok)throw new Error(b.detail||`HTTP ${r.status}`);return b}
 function note(id,msg,kind=''){const el=$(id);el.className=msg?`notice ${kind}`:'hidden';el.textContent=msg||''}
 let intakeRows=[];
-async function loadCandidates(){const rows=await api('/api/sms-intake/candidates');$('candidateCount').textContent=`${rows.length} candidates`;$('candidatesBody').innerHTML=rows.length?rows.map(r=>`<tr><td>${esc(r.occurred_at)}</td><td>${esc(r.sender)}</td><td class="message">${esc(r.message)}</td><td>${r.candidate_numbers.map(n=>`<div>${esc(n)}</div>`).join('')}</td><td><div class="actions">${r.candidate_numbers.map(n=>`<button class="primary" data-add="${r.message_id}" data-mobile="${esc(n)}">Process ${esc(n)}</button>`).join('')}</div></td></tr>`).join(''):'<tr><td colspan="5">No unprocessed incoming SMS containing a mobile number.</td></tr>'}
+async function loadCandidates(){const rows=await api('/api/sms-intake/candidates');$('candidateCount').textContent=`${rows.length} candidates`;$('candidatesBody').innerHTML=rows.length?rows.map(r=>`<tr><td>${esc(r.occurred_at)}</td><td><span class="tag">${esc((r.source_channel||'sms').toUpperCase())}</span></td><td>${esc(r.sender)}</td><td class="message">${esc(r.message)}</td><td>${r.candidate_numbers.map(n=>`<div>${esc(n)}</div>`).join('')}</td><td><div class="actions">${r.candidate_numbers.map(n=>`<button class="primary" data-add="1" data-channel="${esc(r.source_channel||'sms')}" data-message="${r.message_id??''}" data-wa="${r.whatsapp_inbound_id??''}" data-mobile="${esc(n)}">Process ${esc(n)}</button>`).join('')}</div></td></tr>`).join(''):'<tr><td colspan="6">No unprocessed incoming SMS or WhatsApp messages containing a mobile number.</td></tr>'}
 async function loadIntake(){
   intakeRows=await api('/api/sms-intake');
   $('intakeCount').textContent=`${intakeRows.length} rows`;
@@ -44,17 +44,17 @@ async function loadIntake(){
     const actions=[];
     if(r.status==='Pending review') actions.push(`<button class="primary" data-review="${r.id}" data-decision="approved">Approve</button><button class="danger" data-review="${r.id}" data-decision="rejected">Reject</button>`);
     if(!rejected && !r.operator) actions.push(`<button data-detect="${r.id}">Detect operator</button>`);
-    if(!rejected && r.operator) actions.push(`<button data-detect="${r.id}">Recheck carrier</button><button class="primary" data-run-sim="${r.id}">Run simulation + send mock SMS</button>`);
+    if(!rejected && r.operator) actions.push(`<button data-detect="${r.id}">Recheck carrier</button><button class="primary" data-run-sim="${r.id}">Run simulation + mock ${r.source_channel==='whatsapp'?'WhatsApp':'SMS'} reply</button>`);
     actions.push(`<button data-audit="${r.id}">Audit</button>`);
-    return `<tr><td>${esc(r.created_at)}</td><td><strong>${esc(r.intake_code)}</strong>${Number(r.is_simulation)?'<br><span class="tag sim">SIMULATION</span>':''}</td><td>${esc(r.sender)}<br><strong>${esc(r.target_mobile)}</strong><br>${r.operator?`<span class="tag">${esc(r.operator)} · detected</span>`:'<span class="muted small">Carrier not checked</span>'}</td><td class="message">${esc(r.body)}</td><td><span class="tag">${esc(r.status)}</span></td><td><div class="actions">${actions.join('')}</div></td></tr>`;
-  }).join(''):'<tr><td colspan="6">No SMS intake rows yet.</td></tr>';
+    return `<tr><td>${esc(r.created_at)}</td><td><strong>${esc(r.intake_code)}</strong>${Number(r.is_simulation)?'<br><span class="tag sim">SIMULATION</span>':''}</td><td><span class="tag">${esc((r.source_channel||'sms').toUpperCase())}</span></td><td>${esc(r.sender)}<br><strong>${esc(r.target_mobile)}</strong><br>${r.operator?`<span class="tag">${esc(r.operator)} · detected</span>`:'<span class="muted small">Carrier not checked</span>'}</td><td class="message">${esc(r.body)}</td><td><span class="tag">${esc(r.status)}</span></td><td><div class="actions">${actions.join('')}</div></td></tr>`;
+  }).join(''):'<tr><td colspan="7">No message intake rows yet.</td></tr>';
 }
 
 async function refresh(){try{await Promise.all([loadCandidates(),loadIntake(),loadSimulations()]);}catch(e){note('intakeNotice',e.message,'error')}}
 $('refresh').onclick=refresh;
 async function loadSimulations(){
   const rows=await api('/api/sms-intake-operator-simulations');
-  $('simulationBody').innerHTML=rows.length?rows.map(r=>`<tr><td>${esc(r.created_at)}<br><span class="tag sim">SIMULATION</span></td><td><strong>${esc(r.intake_code)}</strong><br><span class="muted small">Run #${r.id}</span><br>***${esc(r.target_mobile_suffix)}</td><td>${esc(r.operator)}</td><td class="message">${esc(r.simulated_request)}</td><td class="message"><strong>${esc(r.mock_area_label)}</strong><br>${esc(r.mock_cell_id)}<br>${esc(r.simulated_reply)}</td><td>${esc(r.mock_reply_sms_live_state||r.mock_reply_sms_state||'Not sent')}<br><span class="muted small">${esc(r.mock_reply_sms_to_masked||'No handset recipient')}</span></td></tr>`).join(''):'<tr><td colspan="6">No simulations run yet.</td></tr>';
+  $('simulationBody').innerHTML=rows.length?rows.map(r=>{const wa=(r.source_channel||'sms')==='whatsapp';const state=wa?(r.mock_reply_whatsapp_state||'Not sent'):(r.mock_reply_sms_live_state||r.mock_reply_sms_state||'Not sent');const to=wa?(r.mock_reply_whatsapp_to_masked||'No WhatsApp sender'):(r.mock_reply_sms_to_masked||'No handset recipient');return `<tr><td>${esc(r.created_at)}<br><span class="tag sim">SIMULATION</span></td><td><strong>${esc(r.intake_code)}</strong><br><span class="muted small">Run #${r.id}</span><br>***${esc(r.target_mobile_suffix)}</td><td><span class="tag">${esc((r.source_channel||'sms').toUpperCase())}</span></td><td>${esc(r.operator)}</td><td class="message">${esc(r.simulated_request)}</td><td class="message"><strong>${esc(r.mock_area_label)}</strong><br>${esc(r.mock_cell_id)}<br>${esc(r.simulated_reply)}</td><td>${esc(state)}<br><span class="muted small">${esc(to)}</span></td></tr>`}).join(''):'<tr><td colspan="7">No simulations run yet.</td></tr>';
 }
     
 
@@ -62,11 +62,12 @@ $('candidatesBody').addEventListener('click',async e=>{
   const b=e.target.closest('[data-add]'); if(!b)return;
   b.disabled=true;
   try{
-    note('candidateNotice','Creating SMS intake and checking the current carrier…','warn');
-    const intake=await api('/api/sms-intake',{method:'POST',body:JSON.stringify({message_id:Number(b.dataset.add),target_mobile:b.dataset.mobile})});
+    note('candidateNotice','Creating message intake and checking the current carrier…','warn');
+    const source = b.dataset.channel==='whatsapp' ? {whatsapp_inbound_id:Number(b.dataset.wa)} : {message_id:Number(b.dataset.message)};
+    const intake=await api('/api/sms-intake',{method:'POST',body:JSON.stringify({...source,target_mobile:b.dataset.mobile})});
     const detected=await api(`/api/sms-intake/${intake.id}/detect-operator`,{method:'POST',body:'{}'});
     if(!detected.operator){note('candidateNotice',`Intake ${intake.intake_code} created, but carrier detection failed: ${detected.error||'No result'}. Use Detect operator in the intake queue to retry.`, 'error');await refresh();return;}
-    note('candidateNotice',`Intake ${intake.intake_code} created. Carrier ${detected.operator} detected. Select Run simulation + send mock SMS in the intake queue when ready.`, 'success');
+    note('candidateNotice',`Intake ${intake.intake_code} created. Carrier ${detected.operator} detected. Select Run simulation + mock reply in the intake queue when ready.`, 'success');
     await refresh();
   }catch(err){note('candidateNotice',err.message,'error');await refresh();}
   finally{b.disabled=false;}
@@ -83,11 +84,13 @@ $('intakeBody').addEventListener('click',async e=>{
       const r=await api(`/api/sms-intake/${b.dataset.detect}/detect-operator`,{method:'POST',body:'{}'});
       note('intakeNotice',r.operator?`Detected ${r.operator} (best-effort lookup).`:`Carrier not verified: ${r.error||'No result'}.` ,r.operator?'success':'warn'); await refresh();
     }else if(b.dataset.runSim){
-      if(!confirm('Run the local simulation and send ONE real SMS containing only the fictional mock reply to the connected SMSGate handset that received the source SMS? Normal SMS charges may apply. No operator will be contacted.')) return;
+      const row=intakeRows.find(x=>String(x.id)===String(b.dataset.runSim));
+      const isWa=row && row.source_channel==='whatsapp';
+      if(!confirm(isWa ? 'Run the local simulation and send ONE clearly labelled fictional mock-location reply back to the WhatsApp sender who submitted the number? No real location is obtained and no operator is contacted.' : 'Run the local simulation and send ONE real SMS containing only the fictional mock reply to the connected SMSGate handset that received the source SMS? Normal SMS charges may apply. No operator will be contacted.')) return;
       b.disabled=true;
       const r=await api(`/api/sms-intake/${b.dataset.runSim}/simulate-exchange`,{method:'POST',body:'{}'});
-      const d=r.mock_reply_sms_delivery||{};
-      note('simulationNotice',`${r.warning} Mock area: ${r.mock_area_label}; mock cell: ${r.mock_cell_id}. Mock SMS delivery: ${d.status||'unknown'} (${d.to_masked||'handset unavailable'}). ${d.note||''}`,'warn');
+      const d=r.mock_reply_delivery||r.mock_reply_sms_delivery||r.mock_reply_whatsapp_delivery||{};
+      note('simulationNotice',`${r.warning} Mock area: ${r.mock_area_label}; mock cell: ${r.mock_cell_id}. Mock ${d.channel||'reply'} delivery: ${d.status||'unknown'} (${d.to_masked||'recipient unavailable'}). ${d.note||''}`,'warn');
       await refresh();
     }else if(b.dataset.audit){
       const rows=await api(`/api/sms-intake/${b.dataset.audit}/audit`);
